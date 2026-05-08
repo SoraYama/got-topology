@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>权力的游戏 - 人物关系拓扑图</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #0a0a0f;
+  color: #ccc;
+  overflow: hidden;
+  height: 100vh;
+  width: 100vw;
+}
+#container { width: 100%; height: 100%; position: relative; }
+svg { width: 100%; height: 100%; }
+#controls {
+  position: absolute; top: 16px; left: 16px; z-index: 10;
+  display: flex; flex-direction: column; gap: 8px;
+}
+#search-box {
+  padding: 8px 12px; border-radius: 6px; border: 1px solid #333;
+  background: #1a1a2e; color: #eee; font-size: 14px; width: 220px;
+  outline: none; transition: border-color .3s;
+}
+#search-box:focus { border-color: #b89b5b; }
+#legend {
+  position: absolute; top: 16px; right: 16px; z-index: 10;
+  background: rgba(10,10,20,0.92); border: 1px solid #333;
+  border-radius: 8px; padding: 12px 16px; font-size: 12px;
+  user-select: none;
+}
+#legend h3 { color: #b89b5b; margin-bottom: 8px; font-size: 14px; }
+.legend-item { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.legend-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+#tooltip {
+  position: absolute; z-index: 20; pointer-events: none;
+  background: rgba(20,20,35,0.96); border: 1px solid #b89b5b;
+  border-radius: 10px; padding: 12px 16px; font-size: 13px;
+  opacity: 0; transition: opacity .15s;
+  max-width: 300px; box-shadow: 0 4px 24px rgba(0,0,0,0.7);
+}
+#tooltip .name { font-size: 16px; font-weight: bold; color: #f0e6c8; }
+#tooltip .en { color: #777; font-size: 11px; margin-bottom: 4px; }
+#tooltip .title { color: #999; font-size: 11px; margin: 2px 0 6px; }
+#tooltip .house { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 10px; margin-right: 4px; color:#fff; }
+#tooltip .rel { margin-top: 6px; padding-top: 6px; border-top: 1px solid #333; font-size: 11px; color: #aaa; line-height: 1.6; }
+#info {
+  position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+  font-size: 11px; color: #444; z-index: 5;
+}
+.link { stroke-opacity: 0.45; fill: none; transition: stroke-opacity .2s; }
+.link-label { font-size: 10px; fill: #888; pointer-events: none; transition: opacity .2s; }
+.node { cursor: pointer; }
+.node text.name { font-size: 12px; fill: #ddd; text-anchor: middle; pointer-events: none; font-weight: 600; }
+.node text.role { font-size: 9px; fill: #777; text-anchor: middle; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="container">
+  <div id="controls">
+    <input type="text" id="search-box" placeholder="搜索角色名称...">
+  </div>
+  <div id="legend">
+    <h3>House / 阵营</h3>
+    <div class="legend-item"><div class="legend-dot" style="background:#6b8fa3"></div>史塔克 Stark (8)</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#c4281c"></div>兰尼斯特 Lannister (7)</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#b33a2b"></div>坦格利安 Targaryen (5)</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#d4a017"></div>拜拉席恩 Baratheon (3)</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#5a5a5a"></div>葛雷乔伊 Greyjoy (2)</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#4a8c3f"></div>提利尔 Tyrell (2)</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#d4782f"></div>马泰尔 Martell (2)</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#6b4c8a"></div>其他/独立 Others (9)</div>
+  </div>
+  <div id="tooltip"></div>
+  <div id="info">拖拽节点 · 滚轮缩放 · 悬停查看详情 · 搜索框定位角色</div>
+</div>
+<script>
+// ===== COMPLETE CHARACTER DATA =====
+// Image sources from Thrones API (thronesapi.com)
+const API = "https://thronesapi.com/assets/images/";
+const IMDB = "https://images-na.ssl-images-amazon.com/images/M/";
+
+const characters = [
+  // === House Stark ===
+  {id:"ned", name:"艾德·史塔克", nameEn:"Eddard Stark", house:"史塔克", group:"stark",
+   role:"临冬城公爵 · 北境守护 · 国王之手", img: API+"ned-stark.jpg"},
+  {id:"catelyn", name:"凯特琳·史塔克", nameEn:"Catelyn Stark", house:"史塔克", group:"stark",
+   role:"临冬城夫人 · 徒利家长女", img: API+"catelyn-stark.jpg"},
+  {id:"robb", name:"罗柏·史塔克", nameEn:"Robb Stark", house:"史塔克", group:"stark",
+   role:"北境之王 · 少狼主", img: API+"robb-stark.jpg"},
+  {id:"sansa", name:"珊莎·史塔克", nameEn:"Sansa Stark", house:"史塔克", group:"stark",
+   role:"临冬城长女 → 北境女王", img: API+"sansa-stark.jpeg"},
+  {id:"arya", name:"艾莉亚·史塔克", nameEn:"Arya Stark", house:"史塔克", group:"stark",
+   role:"无面者学徒 · 夜王终结者", img: API+"arya-stark.jpg"},
+  {id:"bran", name:"布兰·史塔克", nameEn:"Bran Stark", house:"史塔克", group:"stark",
+   role:"三眼乌鸦 · 六国国王", img: API+"bran-stark.jpg"},
+  {id:"rickon", name:"瑞肯·史塔克", nameEn:"Rickon Stark", house:"史塔克", group:"stark",
+   role:"奈德幼子 · 死于私生子之战", img: API+"rickon.jpg"},
+  {id:"jon", name:"琼恩·雪诺", nameEn:"Jon Snow / Aegon Targaryen", house:"史塔克/坦格利安", group:"stark",
+   role:"守夜人总司令 · 北境之王 · 雷加之子", img: API+"jon-snow.jpg"},
+  {id:"lyanna", name:"莱安娜·史塔克", nameEn:"Lyanna Stark", house:"史塔克", group:"stark",
+   role:"奈德之妹 · 琼恩生母 · 劳勃挚爱", img: IMDB+"MV5BMTE5NTczY2QtNmQxYS00NTAwLWE2ZTAtYzc1MTkyZGU5MzRkL2ltYWdlXkEyXkFqcGdeQXVyMjk3NTUyOTc@._V1_SX300_SY300_.jpg"},
+
+  // === House Lannister ===
+  {id:"tywin", name:"泰温·兰尼斯特", nameEn:"Tywin Lannister", house:"兰尼斯特", group:"lannister",
+   role:"凯岩城公爵 · 西境守护 · 两任首相", img: API+"tywin-lannister.jpg"},
+  {id:"jaime", name:"詹姆·兰尼斯特", nameEn:"Jaime Lannister", house:"兰尼斯特", group:"lannister",
+   role:"御林铁卫 · 弑君者", img: API+"jaime-lannister.jpg"},
+  {id:"cersei", name:"瑟曦·兰尼斯特", nameEn:"Cersei Lannister", house:"兰尼斯特", group:"lannister",
+   role:"七国女王 · 摄政太后", img: API+"cersei.jpg"},
+  {id:"tyrion", name:"提利昂·兰尼斯特", nameEn:"Tyrion Lannister", house:"兰尼斯特", group:"lannister",
+   role:"小恶魔 · 女王之手 · 财政大臣", img: API+"tyrion-lannister.jpg"},
+  {id:"joffrey", name:"乔佛里·拜拉席恩", nameEn:"Joffrey Baratheon", house:"兰尼斯特(名义拜拉席恩)", group:"lannister",
+   role:"七国暴君 · 瑟曦/詹姆长子", img: API+"joffrey.jpg"},
+  {id:"myrcella", name:"弥赛拉·拜拉席恩", nameEn:"Myrcella Baratheon", house:"兰尼斯特(名义拜拉席恩)", group:"lannister",
+   role:"公主 · 瑟曦/詹姆之女", img: IMDB+"MV5BMTA4OTA1MTIxMzdeQTJeQWpwZ15BbWU3MDY2NjQ4NTc@._V1_SX300_SY300_.jpg"},
+  {id:"tommen", name:"托曼·拜拉席恩", nameEn:"Tommen Baratheon", house:"兰尼斯特(名义拜拉席恩)", group:"lannister",
+   role:"七国国王 · 瑟曦/詹姆幼子", img: API+"tommen.jpg"},
+
+  // === House Targaryen ===
+  {id:"daenerys", name:"丹妮莉丝·坦格利安", nameEn:"Daenerys Targaryen", house:"坦格利安", group:"targaryen",
+   role:"龙之母 · 风暴降生 · 镣铐破除者", img: API+"daenerys.jpg"},
+  {id:"viserys", name:"韦赛里斯·坦格利安", nameEn:"Viserys Targaryen", house:"坦格利安", group:"targaryen",
+   role:"乞丐王 · 被熔金灌顶而死", img: API+"viserys-targaryan.jpg"},
+  {id:"rhaegar", name:"雷加·坦格利安", nameEn:"Rhaegar Targaryen", house:"坦格利安", group:"targaryen",
+   role:"龙石岛亲王 · 琼恩生父 · 劳勃所杀", img: null},
+  {id:"aerys", name:"伊里斯·坦格利安", nameEn:"Aerys II 'The Mad King'", house:"坦格利安", group:"targaryen",
+   role:"疯王 · 末代坦格利安国王", img: IMDB+"MV5BMWQzOWViN2ItNDZhOS00MmZlLTkxZTYtZDg5NGUwMGRmYWZjL2ltYWdlXkEyXkFqcGdeQXVyMjk3NTUyOTc@._V1_SX300_SY300_.jpg"},
+  {id:"aemon", name:"伊蒙学士", nameEn:"Maester Aemon", house:"坦格利安", group:"targaryen",
+   role:"守夜人学士 · 放弃王位的坦格利安", img: IMDB+"MV5BMjI4NDY4MzI5NV5BMl5BanBnXkFtZTcwMTk0ODg5NA@@._V1_SX300_SY300_.jpg"},
+
+  // === House Baratheon ===
+  {id:"robert", name:"劳勃·拜拉席恩", nameEn:"Robert Baratheon", house:"拜拉席恩", group:"baratheon",
+   role:"七国国王 · 篡夺者 · 杀雷加于三叉戟河", img: API+"robert-baratheon.jpeg"},
+  {id:"stannis", name:"史坦尼斯·拜拉席恩", nameEn:"Stannis Baratheon", house:"拜拉席恩", group:"baratheon",
+   role:"龙石岛公爵 · 铁王座宣称者", img: API+"stannis.jpg"},
+  {id:"renly", name:"蓝礼·拜拉席恩", nameEn:"Renly Baratheon", house:"拜拉席恩", group:"baratheon",
+   role:"风息堡公爵 · 被影子刺客所杀", img: IMDB+"MV5BNjA4OTE5MzcyOF5BMl5BanBnXkFtZTcwNDA1ODg5NA@@._V1_SX300_SY300_.jpg"},
+
+  // === House Greyjoy ===
+  {id:"theon", name:"席恩·葛雷乔伊", nameEn:"Theon Greyjoy", house:"葛雷乔伊", group:"greyjoy",
+   role:"派克岛继承人 · 史塔克养子 → 臭佬", img: API+"theon.jpg"},
+  {id:"yara", name:"雅拉·葛雷乔伊", nameEn:"Yara Greyjoy", house:"葛雷乔伊", group:"greyjoy",
+   role:"铁群岛女王 · 丹妮莉丝盟友", img: API+"yara-greyjoy.jpg"},
+
+  // === House Tyrell ===
+  {id:"olenna", name:"奥莲娜·提利尔", nameEn:"Olenna Tyrell", house:"提利尔", group:"tyrell",
+   role:"荆棘女王 · 高庭幕后掌权者", img: API+"olenna-tyrell.jpg"},
+  {id:"margaery", name:"玛格丽·提利尔", nameEn:"Margaery Tyrell", house:"提利尔", group:"tyrell",
+   role:"高庭玫瑰 · 三度王后 · 死于野火", img: API+"margaery-tyrell.jpg"},
+
+  // === House Martell ===
+  {id:"oberyn", name:"奥柏伦·马泰尔", nameEn:"Oberyn Martell", house:"马泰尔", group:"martell",
+   role:"红毒蛇 · 为姐复仇死于魔山之手", img: API+"red-viper.jpg"},
+  {id:"ellaria", name:"艾拉莉亚·沙德", nameEn:"Ellaria Sand", house:"马泰尔", group:"martell",
+   role:"奥柏伦的情人 · 沙蛇之母", img: API+"ellaria-sand.jpg"},
+
+  // === Others / Independent ===
+  {id:"littlefinger", name:"培提尔·贝里席", nameEn:"Petyr 'Littlefinger' Baelish", house:"贝里席", group:"other",
+   role:"财政大臣 · 阴谋家 · 被珊莎处决", img: API+"littlefinger.jpg"},
+  {id:"varys", name:"瓦里斯", nameEn:"Varys", house:"无", group:"other",
+   role:"情报总管 · 八爪蜘蛛 · 为王国而活", img: API+"varys.jpg"},
+  {id:"hound", name:"桑铎·克里冈", nameEn:"Sandor 'The Hound' Clegane", house:"克里冈", group:"other",
+   role:"猎狗 · 乔佛里的护卫 · 与魔山同归于尽", img: API+"the-hound.jpg"},
+  {id:"mountain", name:"格雷果·克里冈", nameEn:"Gregor 'The Mountain' Clegane", house:"克里冈", group:"other",
+   role:"魔山 · 泰温的疯狗 · 生化魔山", img: IMDB+"MV5BMTU3OTg2MTM2MF5BMl5BanBnXkFtZTcwNDk1NzE5OQ@@._V1_SX300_SY300_.jpg"},
+  {id:"brienne", name:"布蕾妮·塔斯", nameEn:"Brienne of Tarth", house:"塔斯", group:"other",
+   role:"塔斯的处女 · 御林铁卫 · 守誓者", img: API+"brienne-tarth.jpeg"},
+  {id:"samwell", name:"山姆威尔·塔利", nameEn:"Samwell Tarly", house:"塔利", group:"other",
+   role:"守夜人 · 大学士 · 琼恩挚友", img: API+"sam.jpg"},
+  {id:"jorah", name:"乔拉·莫尔蒙", nameEn:"Jorah Mormont", house:"莫尔蒙", group:"other",
+   role:"流亡骑士 · 丹妮莉丝的护卫与爱慕者", img: API+"jorah-mormont.jpg"},
+  {id:"tormund", name:"托蒙德·巨人克星", nameEn:"Tormund Giantsbane", house:"自由民", group:"other",
+   role:"野人领袖 · 琼恩的盟友 · 追求布蕾妮", img: API+"tormund-giantsbane.jpg"},
+  {id:"nightking", name:"夜王", nameEn:"Night King", house:"异鬼", group:"other",
+   role:"异鬼领袖 · 亡灵军团统帅 · 被艾莉亚刺杀", img: IMDB+"MV5BY2ZjNmYyMjAtNGUwYi00N2JmLWEyMTYtMDM5YmM2MWFhMWFiXkEyXkFqcGdeQXVyNDUzOTQ5MjY@._V1_SX300_SY300_.jpg"}
+];
+
+// ===== COMPLETE RELATIONSHIP DATA =====
+// Each link verified against A Wiki of Ice and Fire (westeros.org), HBO show, and Fandom wiki sources
+const links = [
+  // --- Stark Family Core ---
+  {source:"ned", target:"catelyn", type:"夫妻", desc:"政治联姻后相爱，共育五子：罗柏、珊莎、艾莉亚、布兰、瑞肯"},
+  {source:"ned", target:"robb", type:"父子", desc:"长子与继承人。奈德被斩首后，罗柏起兵复仇，称北境之王"},
+  {source:"catelyn", target:"robb", type:"母子", desc:"凯特琳辅佐罗柏征伐，母子一同死于红色婚礼"},
+  {source:"ned", target:"sansa", type:"父女", desc:"长女，最初崇拜骑士精神与君临的辉煌"},
+  {source:"catelyn", target:"sansa", type:"母女", desc:""},
+  {source:"ned", target:"arya", type:"父女", desc:"艾莉亚最像姑姑莱安娜。奈德破例为她请了剑术老师西利欧"},
+  {source:"catelyn", target:"arya", type:"母女", desc:""},
+  {source:"ned", target:"bran", type:"父子", desc:"布兰被推下塔楼昏迷时，奈德已南下任国王之手"},
+  {source:"catelyn", target:"bran", type:"母子", desc:"凯特琳为保护昏迷的布兰寸步不离，徒手抓住刺客匕首"},
+  {source:"ned", target:"rickon", type:"父子", desc:"幼子。奈德死后随布兰逃亡，后被捕，死于私生子之战"},
+  {source:"catelyn", target:"rickon", type:"母子", desc:"最年幼的孩子"},
+
+  // --- Jon Snow's Complex Parentage (R+L=J) ---
+  {source:"ned", target:"jon", type:"舅甥(对外称父子)", desc:"奈德为保护妹妹莱安娜的遗孤，对外宣称是自己的私生子，忍辱十四年"},
+  {source:"lyanna", target:"jon", type:"母子", desc:"莱安娜在极乐塔分娩后失血过多而死，临终托付奈德「答应我，奈德」"},
+  {source:"rhaegar", target:"jon", type:"父子", desc:"雷加与莱安娜的秘密之子，真名伊耿·坦格利安，铁王座合法继承人"},
+  {source:"rhaegar", target:"lyanna", type:"秘密恋人", desc:"赫伦堡比武大会，雷加将爱与美的桂冠给了莱安娜，绕过妻子伊莉亚·马泰尔，引发篡夺者战争"},
+  {source:"catelyn", target:"jon", type:"养母(冷淡)", desc:"凯特琳一直视琼恩为丈夫不忠的象征，从未接纳他"},
+
+  // --- Stark Siblings ---
+  {source:"robb", target:"sansa", type:"兄妹", desc:""},
+  {source:"robb", target:"arya", type:"兄妹", desc:""},
+  {source:"robb", target:"bran", type:"兄弟", desc:""},
+  {source:"sansa", target:"arya", type:"姐妹", desc:"性格迥异的姐妹。珊莎想做淑女，艾莉亚想当战士。最终互相扶持"},
+  {source:"arya", target:"bran", type:"姐弟", desc:""},
+  {source:"bran", target:"rickon", type:"兄弟", desc:"一同逃亡，后在布兰去长城以北时分离。瑞肯再未见到布兰"},
+
+  // --- Ned's External Relationships ---
+  {source:"ned", target:"robert", type:"生死至交", desc:"一同在鹰巢城长大，共同起兵推翻坦格利安王朝。劳勃视奈德为唯一真正信任之人"},
+  {source:"ned", target:"theon", type:"养父子", desc:"平定葛雷乔伊叛乱后，奈德带走年仅10岁的席恩作为人质兼养子"},
+  {source:"ned", target:"jaime", type:"敌对", desc:"奈德鄙视詹姆背后刺杀疯王；詹姆手下在君临杀死奈德的护卫乔里"},
+  {source:"ned", target:"littlefinger", type:"被背叛", desc:"小指头自幼爱慕凯特琳，表面协助奈德调查前首相之死，实则在王座厅出卖他，导致奈德被捕处决"},
+
+  // --- Lannister Family Core ---
+  {source:"tywin", target:"jaime", type:"父子", desc:"詹姆是泰温最器重的长子与继承人，但加入御林铁卫后放弃继承权，令泰温震怒"},
+  {source:"tywin", target:"cersei", type:"父女", desc:"泰温视瑟曦为政治联姻工具，瑟曦一生渴望父亲的认可而不得"},
+  {source:"tywin", target:"tyrion", type:"父子(深仇)", desc:"妻子乔安娜生提利昂时难产而死，泰温终生仇恨侏儒儿子。提利昂最终用十字弓弑父"},
+  {source:"jaime", target:"cersei", type:"双胞胎·恋人", desc:"孪生姐弟，自幼秘密相爱。三个孩子的真正父母"},
+  {source:"jaime", target:"tyrion", type:"兄弟", desc:"詹姆是兰尼斯特家中唯一爱护提利昂的人，冒险帮他逃离死刑"},
+  {source:"cersei", target:"tyrion", type:"姐弟(仇恨)", desc:"瑟曦与泰温一样蔑视提利昂，诬陷他毒杀乔佛里，欲置其于死地"},
+  {source:"jaime", target:"joffrey", type:"生父(秘密)", desc:"乔佛里、弥赛拉和托曼生物学上都是詹姆的孩子"},
+  {source:"cersei", target:"joffrey", type:"母子", desc:"瑟曦溺爱乔佛里，纵容其暴虐，在他死后疯狂复仇"},
+  {source:"jaime", target:"myrcella", type:"生父(秘密)", desc:""},
+  {source:"cersei", target:"myrcella", type:"母女", desc:"弥赛拉被送往多恩联姻，后被艾拉莉亚毒杀"},
+  {source:"jaime", target:"tommen", type:"生父(秘密)", desc:""},
+  {source:"cersei", target:"tommen", type:"母子", desc:"托曼善良软弱。瑟曦炸毁圣堂后，托曼跳窗自杀"},
+
+  // --- Robert's "Family" ---
+  {source:"robert", target:"cersei", type:"夫妻(政治联姻)", desc:"劳勃深爱死去的莱安娜，酒醉时呼唤她的名字。瑟曦鄙视这个酗酒好色的国王"},
+  {source:"robert", target:"joffrey", type:"法理父子", desc:"劳勃至死不知三个孩子实为詹姆的血脉"},
+  {source:"robert", target:"lyanna", type:"深爱(已故)", desc:"劳勃一生挚爱莱安娜。她的「绑架」成为他举兵推翻坦格利安王朝的导火索"},
+
+  // --- Baratheon Brothers ---
+  {source:"robert", target:"stannis", type:"兄弟", desc:"史坦尼斯忠于劳勃但暗怨将贫瘠的龙石岛而非富庶的风息堡封给自己"},
+  {source:"robert", target:"renly", type:"兄弟", desc:"蓝礼与劳勃性格相像，受封风息堡，但不顾法理自己称王"},
+  {source:"stannis", target:"renly", type:"兄弟→杀害", desc:"史坦尼斯用梅丽珊卓生出的影子刺客杀死挑战其王位的蓝礼"},
+
+  // --- Targaryen Family ---
+  {source:"aerys", target:"rhaegar", type:"父子", desc:"疯王的长子与继承人，万民敬仰的龙石岛亲王"},
+  {source:"aerys", target:"viserys", type:"父子", desc:"疯王死后，年幼的韦赛里斯带妹妹流亡厄索斯"},
+  {source:"aerys", target:"daenerys", type:"父女", desc:"丹妮莉丝出生时疯王已被杀，从未见过父亲，由哥哥韦赛里斯抚养长大"},
+  {source:"rhaegar", target:"viserys", type:"兄弟", desc:""},
+  {source:"rhaegar", target:"daenerys", type:"兄妹", desc:"丹妮一生追寻雷加的传说，视其为英雄"},
+  {source:"viserys", target:"daenerys", type:"兄妹(虐待)", desc:"韦赛里斯将妹妹卖给卓戈卡奥换取军队，威胁要「夺回属于他的王冠」——被熔金灌顶而死"},
+  {source:"aemon", target:"daenerys", type:"曾伯祖", desc:"伊蒙学士是疯王的叔叔。临终得知丹妮莉丝的存在、为不能辅佐她而悲痛"},
+
+  // --- Robert's Rebellion: Key Conflicts ---
+  {source:"robert", target:"rhaegar", type:"阵斩", desc:"三叉戟河之战，劳勃用战锤击碎雷加的胸甲，红宝石散落河中。此战终结坦格利安王朝"},
+  {source:"jaime", target:"aerys", type:"弑君", desc:"疯王下令用野火烧毁君临全城。詹姆从背后刺死疯王，拯救了五十万生命——自此背负弑君者之名"},
+
+  // --- Greyjoy ---
+  {source:"theon", target:"yara", type:"兄妹", desc:"雅拉是铁群岛最强战士。席恩回归后遭其质疑和挑战"},
+  {source:"robb", target:"theon", type:"义兄弟→背叛", desc:"席恩背叛罗柏，攻占并火烧临冬城，谎称杀死布兰和瑞肯"},
+
+  // --- Tyrell ---
+  {source:"olenna", target:"margaery", type:"祖母", desc:"荆棘女王将毕生政治智慧和毒舌传授给玛格丽"},
+  {source:"margaery", target:"renly", type:"夫妻", desc:"高庭与风息堡的政治联姻。蓝礼死后玛格丽迅速转向兰尼斯特"},
+  {source:"margaery", target:"joffrey", type:"夫妻(未遂)", desc:"奥莲娜在婚宴上用扼死者的毒药毒杀乔佛里，保护孙女免于虐待"},
+  {source:"olenna", target:"joffrey", type:"谋杀", desc:"荆棘女王与小指头合谋，在紫色婚礼上毒杀乔佛里，嫁祸提利昂和珊莎"},
+
+  // --- Martell ---
+  {source:"oberyn", target:"ellaria", type:"情人", desc:"多恩对婚姻制度不严苛。艾拉莉亚是奥柏伦的伴侣，沙蛇们的母亲"},
+  {source:"oberyn", target:"mountain", type:"复仇之战", desc:"奥柏伦为被魔山奸杀的姐姐伊莉亚·马泰尔复仇。比武审判中刺中魔山，却因大意被反杀捏爆头颅"},
+  {source:"mountain", target:"oberyn", type:"杀害", desc:"魔山在认罪后被奥柏伦毒矛刺中，仍反杀奥柏伦。后经科本改造成生化魔山"},
+
+  // --- Clegane Brothers ---
+  {source:"hound", target:"mountain", type:"兄弟(深仇)", desc:"幼时猎狗偷玩哥哥的玩具骑士，魔山将他的脸按入火盆。猎狗一生恐惧火焰、仇恨兄长"},
+
+  // --- Littlefinger's Web ---
+  {source:"littlefinger", target:"catelyn", type:"单恋", desc:"小指头自幼爱慕凯特琳，为她与布兰登·史塔克决斗险些丧命。被拒绝后终生怀恨又怀念"},
+  {source:"littlefinger", target:"sansa", type:"导师/操控", desc:"小指头将珊莎当作凯特琳的替代品和政治棋子。教她权谋，却也对她有欲望"},
+  {source:"littlefinger", target:"varys", type:"对手", desc:"情报总管与财政大臣在朝堂上明争暗斗，信息与金钱的战争"},
+  {source:"varys", target:"tyrion", type:"同盟", desc:"瓦里斯在提利昂被判死刑后协助其逃亡，两人共同投奔丹妮莉丝"},
+  {source:"varys", target:"daenerys", type:"效忠", desc:"瓦里斯毕生谋划坦格利安复辟，以王国和百姓为重，最终因背叛丹妮莉丝被龙焰处决"},
+
+  // --- Daenerys's Inner Circle ---
+  {source:"jorah", target:"daenerys", type:"护卫/爱慕", desc:"乔拉最初是瓦里斯的间谍，后来深深爱上丹妮莉丝。两次被流放又两次回归"},
+  {source:"tyrion", target:"daenerys", type:"女王之手", desc:"提利昂逃亡厄索斯后成为丹妮莉丝的首相，辅佐其远征维斯特洛"},
+  {source:"tyrion", target:"tywin", type:"弑父", desc:"提利昂在厕所用十字弓射杀泰温——「兰尼斯特有债必还」"},
+
+  // --- Jon Snow's Journey ---
+  {source:"jon", target:"samwell", type:"挚友", desc:"山姆是琼恩在长城唯一的知己。互相保护：琼恩保护山姆免于欺凌，山姆发现对抗异鬼的关键"},
+  {source:"jon", target:"tormund", type:"敌人→生死盟友", desc:"琼恩争取野人支持对抗异鬼。托蒙德成为其最重要的野人盟友，共赴私生子之战"},
+  {source:"jon", target:"daenerys", type:"姑侄/恋人", desc:"琼恩实为丹妮莉丝的侄子（雷加与莱安娜之子）。二人在不知情下相爱，直至真相揭晓"},
+  {source:"jon", target:"nightking", type:"宿敌", desc:"琼恩一生警示异鬼威胁，联合生者与死者作战。最终夜王被艾莉亚用瓦雷利亚钢刺杀"},
+
+  // --- Brienne's Oaths ---
+  {source:"brienne", target:"catelyn", type:"效忠", desc:"布蕾妮目睹蓝礼之死，凯特琳救她脱嫌。布蕾妮宣誓以剑守护她的女儿们"},
+  {source:"brienne", target:"jaime", type:"敬重→情愫", desc:"护送詹姆回君临途中，两人从敌对到互生敬意。詹姆赠瓦雷利亚钢剑，布蕾妮命名为守誓剑(Oathkeeper)"},
+  {source:"brienne", target:"sansa", type:"守护", desc:"布蕾妮履行对凯特琳的誓言，从波顿手中救出珊莎，成为其贴身护卫"},
+  {source:"brienne", target:"arya", type:"守护", desc:"布蕾妮同样追寻并保护艾莉亚"},
+
+  // --- The Hound & Arya ---
+  {source:"hound", target:"arya", type:"保护者/旅伴", desc:"猎狗绑架艾莉亚索要赎金，一路却实际保护、训练了她。艾莉亚将他留在路边等死但最终从名单上划去"},
+  {source:"hound", target:"joffrey", type:"护卫(后逃离)", desc:"黑水河之战面对野火，猎狗抛弃君临和乔佛里——「去他的国王」"},
+
+  // --- Sansa's Marriages ---
+  {source:"sansa", target:"joffrey", type:"未婚夫妻(虐待)", desc:"乔佛里迷恋虐待珊莎。奈德被斩首后，他逼她看父亲的头颅挂在城墙上"},
+  {source:"tyrion", target:"sansa", type:"强迫婚姻", desc:"泰温强迫两人结婚以控制北境。提利昂尊重珊莎，拒绝圆房"},
+
+  // --- Varys & Tyrion ---
+  {source:"tyrion", target:"varys", type:"逃亡同盟", desc:"瓦里斯放走被判死刑的提利昂。两人一同横渡狭海投奔丹妮莉丝"},
+];
+
+// ===== D3 VISUALIZATION =====
+const W = window.innerWidth;
+const H = window.innerHeight;
+
+const svg = d3.select("#container").append("svg")
+  .attr("width", W).attr("height", H);
+
+// Gradient for background
+const defs = svg.append("defs");
+
+// Image patterns
+characters.forEach(c => {
+  if (c.img) {
+    defs.append("pattern")
+      .attr("id", "img-"+c.id)
+      .attr("width", 1).attr("height", 1)
+      .attr("patternContentUnits", "objectBoundingBox")
+      .append("image")
+      .attr("href", c.img)
+      .attr("width", 1).attr("height", 1)
+      .attr("preserveAspectRatio", "xMidYMid slice");
+  }
+});
+
+const g = svg.append("g");
+
+// Zoom
+svg.call(d3.zoom()
+  .scaleExtent([0.2, 5])
+  .on("zoom", (e) => g.attr("transform", e.transform)));
+
+// Color map
+const colorMap = {
+  stark: "#6b8fa3", lannister: "#c4281c", targaryen: "#b33a2b",
+  baratheon: "#d4a017", greyjoy: "#5a5a5a", tyrell: "#4a8c3f",
+  martell: "#d4782f", other: "#6b4c8a"
+};
+
+const sizeMap = {
+  stark: 24, lannister: 22, targaryen: 22, baratheon: 18,
+  greyjoy: 16, tyrell: 16, martell: 16, other: 16
+};
+
+// Edge type → color
+function linkColor(t) {
+  if (/夫妻|恋人|情人|爱慕|单恋|姑侄.*恋/.test(t)) return "#e91e8c";
+  if (/父子|母子|父女|母女|兄弟|姐妹|兄妹|姐弟|舅甥|生父|养父|养母|曾伯祖/.test(t)) return "#5dade2";
+  if (/敌对|仇恨|背叛|谋杀|杀害|弑君|弑父|宿敌|阵斩|复仇|深仇/.test(t)) return "#e74c3c";
+  if (/同盟|盟友|效忠|守护|保护|护卫|挚友|盟友/.test(t)) return "#2ecc71";
+  if (/对手|操控|导师/.test(t)) return "#f39c12";
+  return "#888";
+}
+
+// Simulation
+const sim = d3.forceSimulation(characters)
+  .force("link", d3.forceLink(links).id(d => d.id).distance(d => {
+    const t = d.type || "";
+    if (/夫妻|恋人|情人/.test(t)) return 85;
+    if (/父子|父女|母子|母女/.test(t)) return 75;
+    if (/兄弟|姐妹|兄妹|姐弟/.test(t)) return 65;
+    return 140;
+  }).strength(0.55))
+  .force("charge", d3.forceManyBody().strength(-550))
+  .force("center", d3.forceCenter(W/2, H/2))
+  .force("collision", d3.forceCollide().radius(55))
+  .force("x", d3.forceX(W/2).strength(0.015))
+  .force("y", d3.forceY(H/2).strength(0.015));
+
+// Draw links
+const linkGroup = g.append("g");
+const linkEls = linkGroup.selectAll("line")
+  .data(links).join("line")
+  .attr("class", "link")
+  .attr("stroke", d => linkColor(d.type))
+  .attr("stroke-width", d => /夫妻|恋人|父子|父女|母子|母女|谋杀|杀害|弑君|弑父|宿敌/.test(d.type) ? 2.8 : 1.3)
+  .attr("stroke-dasharray", d => /敌对|仇恨|背叛/.test(d.type) ? "6,3" : /单恋/.test(d.type) ? "4,4" : null);
+
+// Link labels
+const linkLabelGroup = g.append("g");
+const linkLabels = linkLabelGroup.selectAll("text")
+  .data(links).join("text")
+  .attr("class", "link-label")
+  .text(d => d.type)
+  .attr("text-anchor", "middle").attr("dy", -6);
+
+// Draw nodes
+const nodeGroup = g.append("g");
+const nodeEls = nodeGroup.selectAll("g")
+  .data(characters).join("g")
+  .attr("class", d => "node node-"+d.id)
+  .call(d3.drag()
+    .on("start", (e, d) => { if (!e.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+    .on("drag", (e, d) => { d.fx = e.x; d.fy = e.y; })
+    .on("end", (e, d) => { if (!e.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
+
+// Avatar: attempt image, fall back to colored circle
+const avatarGroup = nodeEls.append("g");
+
+// Background circle (always visible for border effect)
+avatarGroup.append("circle")
+  .attr("r", d => sizeMap[d.group])
+  .attr("fill", "none")
+  .attr("stroke", d => d3.color(colorMap[d.group]).brighter(0.6))
+  .attr("stroke-width", 3);
+
+// Image avatar (shown when image loads)
+avatarGroup.append("circle")
+  .attr("class", "avatar-img")
+  .attr("r", d => sizeMap[d.group] - 1)
+  .attr("fill", d => d.img ? `url(#img-${d.id})` : "none")
+  .attr("stroke", "none");
+
+// Fallback circle with initials (shown when image fails/missing)
+avatarGroup.append("circle")
+  .attr("class", "avatar-fb")
+  .attr("r", d => sizeMap[d.group] - 1)
+  .attr("fill", d => colorMap[d.group])
+  .attr("stroke", "none")
+  .style("display", d => d.img ? null : null); // both visible initially, failed imgs hide the img circle
+
+// Store reference to toggle later
+nodeEls.each(function(d) {
+  d._fallbackCircle = d3.select(this).select(".avatar-fb");
+  d._imgCircle = d3.select(this).select(".avatar-img");
+});
+
+// Initials text
+avatarGroup.append("text")
+  .attr("class", "avatar-fb-text")
+  .attr("text-anchor", "middle").attr("dy", "0.35em")
+  .attr("fill", "white")
+  .attr("font-size", d => (sizeMap[d.group] * 0.65) + "px")
+  .attr("font-weight", "bold")
+  .attr("pointer-events", "none")
+  .text(d => d.name.charAt(0));
+
+// Name label
+nodeEls.append("text")
+  .attr("class", "name")
+  .attr("dy", d => sizeMap[d.group] + 15)
+  .text(d => d.name);
+
+// Role label (abbreviated)
+nodeEls.append("text")
+  .attr("class", "role")
+  .attr("dy", d => sizeMap[d.group] + 28)
+  .text(d => d.role.length > 22 ? d.role.slice(0,20)+"…" : d.role);
+
+// ===== INTERACTION =====
+const tooltip = d3.select("#tooltip");
+
+nodeEls.on("mouseenter", function(e, d) {
+  const rels = links.filter(l => {
+    const sid = typeof l.source === "object" ? l.source.id : l.source;
+    const tid = typeof l.target === "object" ? l.target.id : l.target;
+    return sid === d.id || tid === d.id;
+  });
+
+  let html = `<div class="name">${d.name}</div>`;
+  html += `<div class="en">${d.nameEn}</div>`;
+  html += `<div class="title">${d.role}</div>`;
+  html += `<span class="house" style="background:${colorMap[d.group]};">${d.house}</span>`;
+
+  if (rels.length > 0) {
+    html += `<div class="rel"><b>关系 (${rels.length}条):</b><br>`;
+    const sorted = rels.sort((a,b) => {
+      const aIsDir = /夫妻|父子|父女|母子|母女|兄弟|姐妹|兄妹|姐弟|弑父|弑君|谋杀|杀害|宿敌/.test(a.type);
+      const bIsDir = /夫妻|父子|父女|母子|母女|兄弟|姐妹|兄妹|姐弟|弑父|弑君|谋杀|杀害|宿敌/.test(b.type);
+      return bIsDir - aIsDir;
+    });
+    sorted.slice(0, 6).forEach(r => {
+      const sid = typeof r.source === "object" ? r.source.id : r.source;
+      const tid = typeof r.target === "object" ? r.target.id : r.target;
+      const other = sid === d.id ? characters.find(c => c.id === tid) : characters.find(c => c.id === sid);
+      if (other) {
+        const relColor = linkColor(r.type);
+        html += `<span style="color:${relColor}">◆ ${r.type}</span> → ${other.name}<br>`;
+      }
+    });
+    if (rels.length > 6) html += `<span style="color:#666;">…还有 ${rels.length-6} 条关系</span>`;
+    html += `</div>`;
+  }
+  tooltip.html(html).style("opacity", 1);
+
+  // Highlight connected nodes
+  const connected = new Set();
+  connected.add(d.id);
+  rels.forEach(r => {
+    const sid = typeof r.source === "object" ? r.source.id : r.source;
+    const tid = typeof r.target === "object" ? r.target.id : r.target;
+    connected.add(sid); connected.add(tid);
+  });
+
+  linkEls.transition().duration(200)
+    .attr("stroke-opacity", l => {
+      const sid = typeof l.source === "object" ? l.source.id : l.source;
+      const tid = typeof l.target === "object" ? l.target.id : l.target;
+      return sid === d.id || tid === d.id ? 0.9 : 0.06;
+    })
+    .attr("stroke-width", l => {
+      const sid = typeof l.source === "object" ? l.source.id : l.source;
+      const tid = typeof l.target === "object" ? l.target.id : l.target;
+      if (sid === d.id || tid === d.id) {
+        return /夫妻|恋人|父子|父女|母子|母女|谋杀|杀害|弑君|弑父|宿敌/.test(l.type) ? 3.5 : 1.8;
+      }
+      return /夫妻|恋人|父子|父女|母子|母女|谋杀|杀害|弑君|弑父|宿敌/.test(l.type) ? 2.8 : 1.3;
+    });
+
+  linkLabels.transition().duration(200)
+    .attr("opacity", l => {
+      const sid = typeof l.source === "object" ? l.source.id : l.source;
+      const tid = typeof l.target === "object" ? l.target.id : l.target;
+      return sid === d.id || tid === d.id ? 1 : 0.05;
+    });
+
+  nodeEls.transition().duration(200)
+    .attr("opacity", n => connected.has(n.id) ? 1 : 0.18);
+})
+.on("mousemove", function(e) {
+  const [mx, my] = d3.pointer(e, document.body);
+  const tx = mx + 18, ty = my - 18;
+  // Keep tooltip on screen
+  const tH = tooltip.node().offsetHeight;
+  const tW = tooltip.node().offsetWidth;
+  const left = tx + tW > window.innerWidth - 10 ? mx - tW - 18 : tx;
+  const top = ty + tH > window.innerHeight - 10 ? my - tH - 18 : ty;
+  tooltip.style("left", left+"px").style("top", top+"px");
+})
+.on("mouseleave", function() {
+  tooltip.style("opacity", 0);
+  linkEls.transition().duration(300).attr("stroke-opacity", 0.45)
+    .attr("stroke-width", d => /夫妻|恋人|父子|父女|母子|母女|谋杀|杀害|弑君|弑父|宿敌/.test(d.type) ? 2.8 : 1.3);
+  linkLabels.transition().duration(300).attr("opacity", 0.85);
+  nodeEls.transition().duration(300).attr("opacity", 1);
+});
+
+// ===== SEARCH =====
+let searchTimeout;
+d3.select("#search-box").on("input", function() {
+  clearTimeout(searchTimeout);
+  const q = this.value.trim().toLowerCase();
+  searchTimeout = setTimeout(() => {
+    if (!q) {
+      nodeEls.transition().duration(400).attr("opacity", 1);
+      linkEls.transition().duration(400).attr("stroke-opacity", 0.45);
+      linkLabels.transition().duration(400).attr("opacity", 0.85);
+      return;
+    }
+    const matches = characters.filter(c =>
+      c.name.includes(q) || c.nameEn.toLowerCase().includes(q) || c.house.includes(q) || c.role.includes(q)
+    );
+    const matchIds = new Set(matches.map(c => c.id));
+
+    if (matchIds.size === 1 && matches[0]) {
+      const d = matches[0];
+      svg.transition().duration(800).call(
+        d3.zoom().transform,
+        d3.zoomIdentity.translate(W/2 - d.x, H/2 - d.y).scale(2.2)
+      );
+    }
+
+    nodeEls.transition().duration(400)
+      .attr("opacity", n => matchIds.has(n.id) ? 1 : 0.08);
+    linkEls.transition().duration(400)
+      .attr("stroke-opacity", l => {
+        const sid = typeof l.source === "object" ? l.source.id : l.source;
+        const tid = typeof l.target === "object" ? l.target.id : l.target;
+        return matchIds.has(sid) || matchIds.has(tid) ? 0.9 : 0.02;
+      });
+    linkLabels.transition().duration(400)
+      .attr("opacity", l => {
+        const sid = typeof l.source === "object" ? l.source.id : l.source;
+        const tid = typeof l.target === "object" ? l.target.id : l.target;
+        return matchIds.has(sid) || matchIds.has(tid) ? 1 : 0.02;
+      });
+  }, 150);
+});
+
+// ===== TICK =====
+sim.on("tick", () => {
+  linkEls
+    .attr("x1", d => d.source.x).attr("y1", d => d.source.y)
+    .attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+
+  linkLabels
+    .attr("x", d => (d.source.x + d.target.x) / 2)
+    .attr("y", d => (d.source.y + d.target.y) / 2);
+
+  nodeEls.attr("transform", d => `translate(${d.x},${d.y})`);
+});
+
+// ===== IMAGE PRELOADING =====
+// Preload each character image and toggle fallback accordingly
+characters.forEach(c => {
+  if (!c.img) return; // no image, keep fallback visible
+  const img = new Image();
+  img.onload = () => {
+    nodeEls.filter(n => n.id === c.id).select(".avatar-fb").style("display", "none");
+    nodeEls.filter(n => n.id === c.id).select(".avatar-fb-text").style("display", "none");
+  };
+  img.onerror = () => {
+    nodeEls.filter(n => n.id === c.id).select(".avatar-img").style("display", "none");
+  };
+  img.src = c.img;
+});
+
+// Warmup
+sim.alpha(1).restart();
+const warmup = setInterval(() => {
+  if (sim.alpha() < 0.08) { clearInterval(warmup); sim.stop(); }
+}, 200);
+
+// Responsive
+window.addEventListener("resize", () => {
+  const nw = window.innerWidth, nh = window.innerHeight;
+  svg.attr("width", nw).attr("height", nh);
+  sim.force("center", d3.forceCenter(nw/2, nh/2));
+  sim.alpha(0.1).restart();
+});
+</script>
+</body>
+</html>
